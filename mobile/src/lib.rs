@@ -1,3 +1,4 @@
+#[cfg(target_os = "android")]
 extern crate gpui_mobile;
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -5,11 +6,34 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub mod config;
 pub mod theme;
 pub mod ui;
+#[cfg(target_arch = "wasm32")]
+pub mod web_storage;
+
+#[cfg(target_arch = "wasm32")]
+pub use web_time::Instant;
+#[cfg(not(target_arch = "wasm32"))]
+pub use std::time::Instant;
 
 static RESUME_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 pub fn android_resume_epoch() -> u64 {
     RESUME_EPOCH.load(Ordering::SeqCst)
+}
+
+pub fn hide_keyboard() {
+    #[cfg(target_os = "android")]
+    gpui_mobile::hide_keyboard();
+}
+
+pub fn keyboard_height() -> f32 {
+    #[cfg(target_os = "android")]
+    {
+        return gpui_mobile::keyboard_height();
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        0.0
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -291,6 +315,176 @@ pub fn android_main(app: android_activity::AndroidApp) {
         });
 
     log::info!("Bookworm Mobile android_main event loop finished");
+}
+
+#[cfg(target_arch = "wasm32")]
+mod web_app {
+    use super::*;
+    use gpui::{App, AppContext as _, Entity, WindowOptions};
+    use gpui_kit::assets::icon_assets;
+    use gpui_kit::web::{CanvasFontFallback, WebBackendPreference, WebPlatform};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use wasm_bindgen::prelude::*;
+
+    icon_assets!(
+        BookwormWebAssets,
+        [
+            ArrowLeft,
+            BookOpen,
+            Check,
+            ChevronDown,
+            ChevronLeft,
+            ChevronRight,
+            ChevronUp,
+            CircleX,
+            Close,
+            File,
+            Folder,
+            Loader,
+            Menu,
+            Plus,
+            RefreshCw,
+            Search,
+            Settings,
+            Delete,
+        ]
+    );
+
+    thread_local! {
+        static WEB_APP_HANDLE: RefCell<Option<gpui::ApplicationHandle>> = const { RefCell::new(None) };
+        static WEB_ROOT_VIEW: RefCell<Option<Entity<ui::BookwormMobileApp>>> = const { RefCell::new(None) };
+        static PENDING_SAFE_AREA: RefCell<Option<ui::SafeArea>> = const { RefCell::new(None) };
+    }
+
+    #[wasm_bindgen]
+    pub fn seed_web_state(library_json: Option<String>, config_json: Option<String>) {
+        web_storage::seed_state(library_json, config_json);
+    }
+
+    #[wasm_bindgen]
+    pub fn seed_web_book(key: String, bytes: Vec<u8>) -> bool {
+        if let Err(err) = web_storage::seed_book(key, bytes) {
+            log::warn!("Bookworm Web: failed to seed EPUB: {err:#}");
+            return false;
+        }
+        true
+    }
+
+    #[wasm_bindgen]
+    pub fn start_bookworm_web(
+        safe_top: f32,
+        safe_bottom: f32,
+        safe_left: f32,
+        safe_right: f32,
+    ) -> Result<(), JsValue> {
+        console_error_panic_hook::set_once();
+        let _ = console_log::init_with_level(log::Level::Info);
+
+        gpui_kit::platform::web_init();
+
+        let platform = Rc::new(WebPlatform::new_with_backend_and_font_fallback(
+            false,
+            WebBackendPreference::Auto,
+            CanvasFontFallback::EmojiAndCjk,
+        ));
+        let http_client = Arc::new(platform.fetch_http_client());
+        let app = gpui::Application::with_platform(platform)
+            .with_http_client(http_client)
+            .with_assets(BookwormWebAssets);
+
+        let initial_safe = ui::SafeArea {
+            top: safe_top.max(0.0),
+            bottom: safe_bottom.max(0.0),
+            left: safe_left.max(0.0),
+            right: safe_right.max(0.0),
+        };
+
+        PENDING_SAFE_AREA.with(|slot| {
+            *slot.borrow_mut() = Some(initial_safe);
+        });
+
+        let handle = app.run_embedded(move |cx: &mut App| {
+            gpui_kit::init(cx);
+            theme::load_embedded_fonts(cx);
+            theme::apply_mobile_theme(cx);
+
+            if let Err(err) = cx.open_window(WindowOptions::default(), move |window, cx| {
+                let effective_safe = PENDING_SAFE_AREA
+                    .with(|slot| *slot.borrow())
+                    .unwrap_or(initial_safe);
+                let root_view = cx.new(|cx| {
+                    let mut mobile_app = ui::BookwormMobileApp::new(window, cx);
+                    mobile_app.safe_area = effective_safe;
+                    mobile_app
+                });
+                WEB_ROOT_VIEW.with(|slot| {
+                    *slot.borrow_mut() = Some(root_view.clone());
+                });
+                cx.new(|cx| gpui_kit::component::Root::new(root_view, window, cx))
+            }) {
+                let msg = format!("Failed to open window: {err:#}");
+                log::error!("Bookworm Web {msg}");
+                web_storage::notify_error(&msg);
+                return;
+            }
+            cx.activate(true);
+            web_storage::notify_ready();
+        });
+
+        WEB_APP_HANDLE.with(|slot| {
+            *slot.borrow_mut() = Some(handle);
+        });
+
+        Ok(())
+    }
+
+    #[wasm_bindgen]
+    pub fn import_web_epub(filename: String, bytes: Vec<u8>) -> Result<(), JsValue> {
+        let rel_path = web_storage::upsert_book(&filename, bytes)
+            .map_err(|e| JsValue::from_str(&format!("{e:#}")))?;
+        let root_view = WEB_ROOT_VIEW.with(|slot| slot.borrow().clone());
+        if let Some(view) = root_view {
+            let banner = Some(format!("Added {rel_path}"));
+            WEB_APP_HANDLE.with(|slot| {
+                if let Some(handle) = slot.borrow().as_ref() {
+                    handle.update(|cx| {
+                        view.update(cx, |app, cx| {
+                            app.sync_from_web_storage(banner, cx);
+                        });
+                    });
+                }
+            });
+        }
+        Ok(())
+    }
+
+    #[wasm_bindgen]
+    pub fn update_web_safe_area(top: f32, bottom: f32, left: f32, right: f32) {
+        let next = ui::SafeArea {
+            top: top.max(0.0),
+            bottom: bottom.max(0.0),
+            left: left.max(0.0),
+            right: right.max(0.0),
+        };
+        PENDING_SAFE_AREA.with(|slot| {
+            *slot.borrow_mut() = Some(next);
+        });
+        let root_view = WEB_ROOT_VIEW.with(|slot| slot.borrow().clone());
+        if let Some(view) = root_view {
+            WEB_APP_HANDLE.with(|slot| {
+                if let Some(handle) = slot.borrow().as_ref() {
+                    handle.update(|cx| {
+                        view.update(cx, |app, cx| {
+                            app.safe_area = next;
+                            cx.notify();
+                        });
+                    });
+                }
+            });
+        }
+    }
 }
 
 #[cfg(test)]

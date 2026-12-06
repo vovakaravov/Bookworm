@@ -122,10 +122,28 @@ impl ReaderTheme {
     }
 }
 
+pub fn load_embedded_fonts(cx: &mut App) {
+    use std::borrow::Cow;
+    let fonts = vec![
+        Cow::Borrowed(include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/NotoSans-Regular.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/NotoSans-Bold.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/NotoSans-Italic.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/NotoSerif-Regular.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/NotoSerif-Bold.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/NotoSerif-Italic.ttf").as_slice()),
+    ];
+    if let Err(err) = cx.text_system().add_fonts(fonts) {
+        log::warn!("Bookworm Mobile: failed to load embedded fonts: {err:#}");
+    }
+}
+
 pub fn apply_mobile_theme(cx: &mut App) {
     Theme::change(ThemeMode::Dark, None, cx);
 
     Theme::update(cx, |theme| {
+        theme.font_family = "Noto Sans".into();
+        theme.mono_font_family = "Noto Sans".into();
         theme.radius = px(8.);
         theme.radius_lg = px(12.);
         theme.font_size = px(15.);

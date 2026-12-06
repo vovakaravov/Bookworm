@@ -740,15 +740,21 @@ dependencies = [
  "anyhow",
  "bookworm-core",
  "chrono",
+ "console_error_panic_hook",
+ "console_log",
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-mobile",
  "jni 0.22.4",
+ "js-sys",
  "log",
  "serde",
  "serde_json",
  "tempfile",
  "walkdir",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
 ]
 
 [[package]]
@@ -1003,6 +1009,16 @@ checksum = "a06aeb73f470f66dcdbf7223caeebb85984942f22f1adb2a088cf9668146bbbc"
 dependencies = [
  "cfg-if",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "console_log"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86919cef3e37b9356ccf54d4421208c17ecfda01beae61393e7ffd72916c0ef1"
+dependencies = [
+ "log",
+ "web-sys",
 ]
 
 [[package]]
@@ -2136,7 +2152,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.8.1"
-source = "git+https://github.com/longbridge/gpui-kit?rev=ae6a3fdfef416e7040e773415ac9cbd8c623e5d5#ae6a3fdfef416e7040e773415ac9cbd8c623e5d5"
+source = "git+https://github.com/longbridge/gpui-kit?rev=ae6a3fd#ae6a3fdfef416e7040e773415ac9cbd8c623e5d5"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2176,7 +2192,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.8.1"
-source = "git+https://github.com/longbridge/gpui-kit?rev=ae6a3fdfef416e7040e773415ac9cbd8c623e5d5#ae6a3fdfef416e7040e773415ac9cbd8c623e5d5"
+source = "git+https://github.com/longbridge/gpui-kit?rev=ae6a3fd#ae6a3fdfef416e7040e773415ac9cbd8c623e5d5"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2222,7 +2238,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.8.1"
-source = "git+https://github.com/longbridge/gpui-kit?rev=ae6a3fdfef416e7040e773415ac9cbd8c623e5d5#ae6a3fdfef416e7040e773415ac9cbd8c623e5d5"
+source = "git+https://github.com/longbridge/gpui-kit?rev=ae6a3fd#ae6a3fdfef416e7040e773415ac9cbd8c623e5d5"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -2233,7 +2249,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit"
 version = "0.8.1"
-source = "git+https://github.com/longbridge/gpui-kit?rev=ae6a3fdfef416e7040e773415ac9cbd8c623e5d5#ae6a3fdfef416e7040e773415ac9cbd8c623e5d5"
+source = "git+https://github.com/longbridge/gpui-kit?rev=ae6a3fd#ae6a3fdfef416e7040e773415ac9cbd8c623e5d5"
 dependencies = [
  "gpui-base",
  "gpui-component",
@@ -2247,7 +2263,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "0.8.1"
-source = "git+https://github.com/longbridge/gpui-kit?rev=ae6a3fdfef416e7040e773415ac9cbd8c623e5d5#ae6a3fdfef416e7040e773415ac9cbd8c623e5d5"
+source = "git+https://github.com/longbridge/gpui-kit?rev=ae6a3fd#ae6a3fdfef416e7040e773415ac9cbd8c623e5d5"
 dependencies = [
  "anyhow",
  "gpui-pre",
@@ -3474,9 +3490,9 @@ dependencies = [
 
 [[package]]
 name = "js-sys"
-version = "0.3.107"
+version = "0.3.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a"
+checksum = "ce57d20d1ea864ce2ac172ab472d409214f4fd359f0b2a2775abdf522e2af99e"
 dependencies = [
  "cfg-if",
  "futures-util",
@@ -7301,11 +7317,12 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen"
-version = "0.2.130"
+version = "0.2.128"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
+checksum = "aecb87a33d3b0c5e3b7aa46336eaf486cffafbd281b195e4c8b80d50df2351bf"
 dependencies = [
  "cfg-if",
+ "once_cell",
  "rustversion",
  "wasm-bindgen-macro",
  "wasm-bindgen-shared",
@@ -7313,20 +7330,19 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-futures"
-version = "0.4.80"
+version = "0.4.78"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
+checksum = "6ef4c5d3d2cdf5c54f4231181768f5510842e350db025faf1f7163b1030ed928"
 dependencies = [
  "js-sys",
- "tokio",
  "wasm-bindgen",
 ]
 
 [[package]]
 name = "wasm-bindgen-macro"
-version = "0.2.130"
+version = "0.2.128"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9"
+checksum = "a690d511e3c1a8b3a55e33511e3c2c00c78415cd23650f32b808627f5696b9ed"
 dependencies = [
  "quote",
  "wasm-bindgen-macro-support",
@@ -7334,9 +7350,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-macro-support"
-version = "0.2.130"
+version = "0.2.128"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a"
+checksum = "411e4887f0071ef2d2164a9d5fdf2d20efbef78fccd3a78b0c10a1dc5295e48a"
 dependencies = [
  "bumpalo",
  "proc-macro2",
@@ -7347,9 +7363,9 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-shared"
-version = "0.2.130"
+version = "0.2.128"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
+checksum = "81941cd78d0c92026c33e5e01312845a4cb1e9af3407f9134b100dd03144103e"
 dependencies = [
  "unicode-ident",
 ]
@@ -7480,9 +7496,9 @@ dependencies = [
 
 [[package]]
 name = "web-sys"
-version = "0.3.107"
+version = "0.3.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88"
+checksum = "9fbddc4a036f00ec4f18c83445bd3115cb306a91da554919a099d9222fe4a7f8"
 dependencies = [
  "js-sys",
  "wasm-bindgen",

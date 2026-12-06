@@ -2,10 +2,13 @@ pub mod dictionary;
 pub mod epub;
 pub mod export_md;
 pub mod library;
-#[cfg(feature = "online-metadata")]
+#[cfg(all(feature = "online-metadata", not(target_arch = "wasm32")))]
 pub mod metadata;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
+#[cfg(not(target_arch = "wasm32"))]
+use anyhow::Context;
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -23,8 +26,14 @@ pub fn is_ignored_dir(name: &str) -> bool {
 }
 
 /// Checks whether a path is an existing directory readable by the current process.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn can_read_dir(path: &Path) -> bool {
     path.is_dir() && fs::read_dir(path).is_ok()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn can_read_dir(_path: &Path) -> bool {
+    false
 }
 
 /// Normalizes a path relative to `root` using `/` separators.
@@ -38,6 +47,7 @@ pub fn normalize_rel_key(root: &Path, path: &Path) -> String {
 }
 
 /// Atomically writes UTF-8 text to `path` via a sibling temporary file rename.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn atomic_write_string(path: &Path, content: &str) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -59,6 +69,11 @@ pub fn atomic_write_string(path: &Path, content: &str) -> Result<()> {
 
     fs::write(path, content.as_bytes())
         .with_context(|| format!("Failed to write {}", path.display()))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn atomic_write_string(_path: &Path, _content: &str) -> Result<()> {
+    Ok(())
 }
 
 fn decode_html_entity(ent: &str) -> Option<char> {
@@ -155,6 +170,7 @@ pub fn strip_html_and_entities(raw: &str) -> String {
 }
 
 /// Lists direct non-hidden subdirectories of `dir`, sorted case-insensitively.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn list_subdirectories(dir: &Path) -> Vec<(String, PathBuf)> {
     let Ok(rd) = fs::read_dir(dir) else {
         return Vec::new();
@@ -171,7 +187,13 @@ pub fn list_subdirectories(dir: &Path) -> Vec<(String, PathBuf)> {
     subdirs
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn list_subdirectories(_dir: &Path) -> Vec<(String, PathBuf)> {
+    Vec::new()
+}
+
 /// Counts regular files directly inside `dir` whose extension matches any entry in `exts`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn count_direct_matching_files(dir: &Path, exts: &[&str]) -> usize {
     let Ok(rd) = fs::read_dir(dir) else {
         return 0;
@@ -185,6 +207,11 @@ pub fn count_direct_matching_files(dir: &Path, exts: &[&str]) -> usize {
             exts.iter().any(|allowed| ext.eq_ignore_ascii_case(allowed)) && path.is_file()
         })
         .count()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn count_direct_matching_files(_dir: &Path, _exts: &[&str]) -> usize {
+    0
 }
 
 /// Finds all non-overlapping UTF-8 byte ranges in `haystack` matching `query`.

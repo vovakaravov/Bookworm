@@ -111,54 +111,104 @@ pub fn render_settings_tab(
         .rounded(px(12.))
         .bg(hex_color(kd::BG_SIDEBAR))
         .border_1()
-        .border_color(hex_color(kd::BORDER_SUBTLE))
-        .child(
-            h_flex()
-                .justify_between()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(hex_color(kd::FG))
-                        .child("Books Library Root"),
-                )
-                .child(
-                    Button::new("set-browse-books")
-                        .primary()
-                        .small()
-                        .label("Browse / Set Root")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_folder_picker(window, cx);
-                        })),
-                ),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(hex_color(kd::GREEN))
-                .child(format!("Active: {}", app.books_root.display())),
-        )
-        .child(
-            div()
-                .text_size(px(11.))
-                .text_color(hex_color(kd::FG_SUBTLE))
-                .child(format!(
-                    "Highlights & Sync State: {}/.vkarma-library.json",
-                    app.library_state_root.display()
-                )),
-        );
-    for (ix, (lbl, path)) in app.books_root_candidates.iter().enumerate() {
-        books_card = books_card.child(render_root_candidate_row(
-            "broot",
-            ix,
-            lbl.clone(),
-            path.clone(),
-            app.books_root == *path,
-            |this, p, cx| this.set_books_root(p, cx),
-            cx,
-        ));
+        .border_color(hex_color(kd::BORDER_SUBTLE));
+    if cfg!(target_arch = "wasm32") {
+        books_card = books_card
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(hex_color(kd::FG))
+                            .child("Offline Browser Library"),
+                    )
+                    .child(
+                        Button::new("set-import-web-epub")
+                            .primary()
+                            .small()
+                            .label("Import EPUBs…")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.trigger_web_import(cx);
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(hex_color(kd::FG_SUBTLE))
+                    .child(format!(
+                        "{} book(s) cached offline in IndexedDB. Highlights, bookmarks, and reading progress persist on this device.",
+                        app.books.len()
+                    )),
+            )
+            .child(
+                h_flex()
+                    .pt_0p5()
+                    .gap_2()
+                    .child(
+                        Button::new("set-web-sample")
+                            .secondary()
+                            .small()
+                            .label("Create Sample EPUB")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.create_sample_book(cx);
+                            })),
+                    ),
+            );
+    } else {
+        books_card = books_card
+            .child(
+                h_flex()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(hex_color(kd::FG))
+                            .child("Books Library Root"),
+                    )
+                    .child(
+                        Button::new("set-browse-books")
+                            .primary()
+                            .small()
+                            .label("Browse / Set Root")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_folder_picker(window, cx);
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(hex_color(kd::GREEN))
+                    .child(format!("Active: {}", app.books_root.display())),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(hex_color(kd::FG_SUBTLE))
+                    .child(format!(
+                        "Highlights & Sync State: {}/.vkarma-library.json",
+                        app.library_state_root.display()
+                    )),
+            );
+        for (ix, (lbl, path)) in app.books_root_candidates.iter().enumerate() {
+            books_card = books_card.child(render_root_candidate_row(
+                "broot",
+                ix,
+                lbl.clone(),
+                path.clone(),
+                app.books_root == *path,
+                |this, p, cx| this.set_books_root(p, cx),
+                cx,
+            ));
+        }
     }
 
     let library_card = v_flex()
@@ -564,9 +614,9 @@ pub fn render_settings_tab(
         .child(books_card)
         .child(library_card)
         .child(export_card)
-        .child(dict_card)
+        .when(!cfg!(target_arch = "wasm32"), |col| col.child(dict_card))
         .child(reader_card)
-        .child(storage_card);
+        .when(!cfg!(target_arch = "wasm32"), |col| col.child(storage_card));
 
     v_flex()
         .size_full()

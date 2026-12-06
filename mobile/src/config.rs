@@ -1,7 +1,9 @@
 use anyhow::Result;
+#[cfg(not(target_arch = "wasm32"))]
 use bookworm_core::atomic_write_string;
 use bookworm_core::library::{detect_default_books_root, discover_books_root_candidates, library_state_root_for};
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -10,7 +12,10 @@ pub fn app_storage_dir(subdir: &str) -> PathBuf {
     let base = gpui_mobile::packages::path_provider::documents_directory()
         .unwrap_or_else(|_| PathBuf::from("/data/local/tmp/bookworm-mobile"));
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_arch = "wasm32")]
+    let base = PathBuf::from("/bookworm-web");
+
+    #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
     let base = std::env::temp_dir().join("bookworm-mobile");
 
     let target = if subdir.trim().is_empty() {
@@ -18,6 +23,7 @@ pub fn app_storage_dir(subdir: &str) -> PathBuf {
     } else {
         base.join(subdir)
     };
+    #[cfg(not(target_arch = "wasm32"))]
     let _ = fs::create_dir_all(&target);
     target
 }
@@ -27,7 +33,10 @@ pub fn app_cache_dir(subdir: &str) -> PathBuf {
     let base = gpui_mobile::packages::path_provider::cache_directory()
         .unwrap_or_else(|_| app_storage_dir("cache"));
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_arch = "wasm32")]
+    let base = PathBuf::from("/bookworm-web-cache");
+
+    #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
     let base = std::env::temp_dir().join("bookworm-mobile-cache");
 
     let target = if subdir.trim().is_empty() {
@@ -35,6 +44,7 @@ pub fn app_cache_dir(subdir: &str) -> PathBuf {
     } else {
         base.join(subdir)
     };
+    #[cfg(not(target_arch = "wasm32"))]
     let _ = fs::create_dir_all(&target);
     target
 }
@@ -160,19 +170,34 @@ impl BookwormMobileConfig {
     }
 
     pub fn load() -> Self {
-        let path = Self::state_path();
-        if let Ok(raw) = fs::read_to_string(&path)
-            && let Ok(cfg) = serde_json::from_str::<Self>(&raw)
+        #[cfg(target_arch = "wasm32")]
         {
-            return cfg;
+            return crate::web_storage::load_config();
         }
-        Self::default()
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let path = Self::state_path();
+            if let Ok(raw) = fs::read_to_string(&path)
+                && let Ok(cfg) = serde_json::from_str::<Self>(&raw)
+            {
+                return cfg;
+            }
+            Self::default()
+        }
     }
 
     pub fn save(&self) -> Result<()> {
-        let json = serde_json::to_string_pretty(self)?;
-        atomic_write_string(&Self::state_path(), &json)?;
-        Ok(())
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::web_storage::save_config(self);
+            Ok(())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let json = serde_json::to_string_pretty(self)?;
+            atomic_write_string(&Self::state_path(), &json)?;
+            Ok(())
+        }
     }
 }
 

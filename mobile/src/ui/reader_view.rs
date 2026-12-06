@@ -19,7 +19,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use crate::Instant;
 
 fn highlight_fill_alpha(color: HighlightColor, light_paper: bool) -> Hsla {
     let alpha = if light_paper { 0x5c } else { 0x48 };
@@ -727,6 +728,18 @@ pub fn edge_tap_direction(rel_x: f32, viewport_w: f32) -> i8 {
     } else {
         0
     }
+}
+
+/// Returns true when a tap in Zen mode should reveal the reader chrome
+/// instead of turning a page: either a center tap (middle 52% of width)
+/// or a tap in the top strip where the hidden header bar lives.
+pub fn should_exit_zen_on_tap(
+    rel_x: f32,
+    rel_y: f32,
+    viewport_w: f32,
+    safe_top: f32,
+) -> bool {
+    edge_tap_direction(rel_x, viewport_w) == 0 || rel_y <= safe_top + 56.0
 }
 
 pub(crate) fn resolve_draft_dock_top(
@@ -2119,6 +2132,7 @@ pub fn render_reader_view(
                                         Some(PageTouchMode::Pending) if is_ended => {
                                             let mut tap_edge_dir: i8 = 0;
                                             let mut tap_handled = false;
+                                            let safe_top = app.safe_area.top;
                                             if let Some(r) = &mut app.reader {
                                                 let down = r.mouse_down_pos.take();
                                                 let moved_far = down.is_some_and(|p| {
@@ -2148,7 +2162,7 @@ pub fn render_reader_view(
                                                     {
                                                         r.clear_selection_and_draft();
                                                         window.blur(cx);
-                                                        gpui_mobile::hide_keyboard();
+                                                        crate::hide_keyboard();
                                                         cx.notify();
                                                         tap_handled = true;
                                                     } else if r.show_settings {
@@ -2156,12 +2170,25 @@ pub fn render_reader_view(
                                                         cx.notify();
                                                         tap_handled = true;
                                                     } else {
-                                                        tap_edge_dir = edge_tap_direction(
-                                                            f32::from(
-                                                                ev.position.x - bounds.origin.x,
-                                                            ),
-                                                            f32::from(bounds.size.width),
+                                                        let rel_x = f32::from(
+                                                            ev.position.x - bounds.origin.x,
                                                         );
+                                                        let rel_y = f32::from(
+                                                            ev.position.y - bounds.origin.y,
+                                                        );
+                                                        let vp_w = f32::from(bounds.size.width);
+                                                        if r.zen_mode
+                                                            && should_exit_zen_on_tap(
+                                                                rel_x, rel_y, vp_w, safe_top,
+                                                            )
+                                                        {
+                                                            r.zen_mode = false;
+                                                            cx.notify();
+                                                            tap_handled = true;
+                                                        } else {
+                                                            tap_edge_dir =
+                                                                edge_tap_direction(rel_x, vp_w);
+                                                        }
                                                     }
                                                 }
                                             }
@@ -2313,6 +2340,7 @@ pub fn render_reader_view(
                     cx.listener(move |this, ev: &MouseUpEvent, window, cx| {
                         let mut edge_dir: i8 = 0;
                         let mut tap_handled = false;
+                        let safe_top = this.safe_area.top;
                         if let Some(r) = &mut this.reader {
                             if r.show_toc
                                 || r.show_notes
@@ -2339,7 +2367,7 @@ pub fn render_reader_view(
                             if r.draft.is_some() || r.normalized_selection().is_some() {
                                 r.clear_selection_and_draft();
                                 window.blur(cx);
-                                gpui_mobile::hide_keyboard();
+                                crate::hide_keyboard();
                                 cx.notify();
                                 tap_handled = true;
                             } else if r.show_settings {
@@ -2347,10 +2375,18 @@ pub fn render_reader_view(
                                 cx.notify();
                                 tap_handled = true;
                             } else {
-                                edge_dir = edge_tap_direction(
-                                    f32::from(ev.position.x - b.origin.x),
-                                    f32::from(b.size.width),
-                                );
+                                let rel_x = f32::from(ev.position.x - b.origin.x);
+                                let rel_y = f32::from(ev.position.y - b.origin.y);
+                                let vp_w = f32::from(b.size.width);
+                                if r.zen_mode
+                                    && should_exit_zen_on_tap(rel_x, rel_y, vp_w, safe_top)
+                                {
+                                    r.zen_mode = false;
+                                    cx.notify();
+                                    tap_handled = true;
+                                } else {
+                                    edge_dir = edge_tap_direction(rel_x, vp_w);
+                                }
                             }
                         }
                         if !tap_handled && edge_dir != 0 {
@@ -2370,7 +2406,7 @@ pub fn render_reader_view(
 
     let loc = r.global_location(app.reader_current_scroll_pct());
     let footer_meta = format!("Page {} / {} · {}%", loc.page, loc.total_pages, loc.progress_pct);
-    let kb_height = gpui_mobile::keyboard_height();
+    let kb_height = crate::keyboard_height();
     let draft_sheet_bottom = if zen_mode {
         app.safe_area.bottom.max(kb_height)
     } else {
@@ -2658,7 +2694,7 @@ pub fn render_reader_view(
                                                     r.clear_selection_and_draft();
                                                 }
                                                 window.blur(cx);
-                                                gpui_mobile::hide_keyboard();
+                                                crate::hide_keyboard();
                                                 cx.notify();
                                             })),
                                     )
@@ -2785,7 +2821,8 @@ pub fn render_reader_view(
 mod tests {
     use super::{
         BookHighlight, EpubBlock, EpubRun, HighlightColor, HighlightDecoration, edge_tap_direction,
-        flatten_block_highlights, hex_color, resolve_draft_dock_top, split_blocks_two_columns,
+        flatten_block_highlights, hex_color, resolve_draft_dock_top, should_exit_zen_on_tap,
+        split_blocks_two_columns,
     };
 
     #[test]
@@ -2815,6 +2852,14 @@ mod tests {
         assert_eq!(edge_tap_direction(304.0, 400.0), 1);
         assert_eq!(edge_tap_direction(380.0, 400.0), 1);
         assert_eq!(edge_tap_direction(50.0, 0.0), 0);
+    }
+
+    #[test]
+    fn zen_mode_exits_on_center_or_top_strip_tap_only() {
+        assert!(should_exit_zen_on_tap(200.0, 400.0, 400.0, 47.0));
+        assert!(should_exit_zen_on_tap(20.0, 70.0, 400.0, 47.0));
+        assert!(!should_exit_zen_on_tap(20.0, 400.0, 400.0, 47.0));
+        assert!(!should_exit_zen_on_tap(380.0, 400.0, 400.0, 47.0));
     }
 
     #[test]

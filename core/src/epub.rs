@@ -9,6 +9,7 @@ pub struct OutlineEntry {
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::ops::Range;
@@ -815,10 +816,27 @@ fn read_cover_from_zip<R: Read + std::io::Seek>(
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn probe_epub_fast(path: &Path) -> Result<EpubProbe> {
     let file_size_bytes = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let file = File::open(path).with_context(|| format!("Failed to open {}", path.display()))?;
-    let mut zip = ZipArchive::new(file).context("Invalid EPUB zip archive")?;
+    probe_epub_reader(file, path, file_size_bytes)
+}
+
+pub fn probe_epub_bytes(bytes: &[u8], virtual_path: &Path) -> Result<EpubProbe> {
+    probe_epub_reader(
+        std::io::Cursor::new(bytes),
+        virtual_path,
+        bytes.len() as u64,
+    )
+}
+
+fn probe_epub_reader<R: Read + std::io::Seek>(
+    reader: R,
+    path: &Path,
+    file_size_bytes: u64,
+) -> Result<EpubProbe> {
+    let mut zip = ZipArchive::new(reader).context("Invalid EPUB zip archive")?;
     let opf_path = locate_opf_path(&mut zip)?;
     let opf_dir = opf_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
     let opf_xml = read_zip_text(&mut zip, &opf_path).context("Failed to read EPUB OPF")?;
@@ -898,6 +916,7 @@ fn updated_cover_href(old_href: &str, ext: &str) -> String {
 }
 
 /// Atomically updates EPUB metadata and (optionally) cover image in-place inside `<opf>` and ZIP.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write_epub_metadata(
     path: &Path,
     meta: &EpubMetadata,
@@ -1518,9 +1537,18 @@ fn collect_ncx_toc(
 }
 
 impl EpubBook {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load(path: &Path) -> Result<Self> {
         let file = File::open(path).with_context(|| format!("Failed to open {}", path.display()))?;
-        let mut zip = ZipArchive::new(file).context("Invalid EPUB zip archive")?;
+        Self::load_from_reader(file, path)
+    }
+
+    pub fn load_from_bytes(bytes: &[u8], virtual_path: &Path) -> Result<Self> {
+        Self::load_from_reader(std::io::Cursor::new(bytes), virtual_path)
+    }
+
+    fn load_from_reader<R: Read + std::io::Seek>(reader: R, path: &Path) -> Result<Self> {
+        let mut zip = ZipArchive::new(reader).context("Invalid EPUB zip archive")?;
 
         let opf_path = locate_opf_path(&mut zip)?;
         let opf_dir = opf_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
@@ -1712,34 +1740,32 @@ impl EpubBook {
     }
 }
 
-/// Generates a clean two-chapter EPUB on disk for offline / first-run testing.
-pub fn create_sample_epub(path: &Path) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let file = File::create(path)?;
-    let mut zw = zip::ZipWriter::new(file);
+/// Generates a clean two-chapter EPUB as in-memory bytes for offline / browser testing.
+pub fn create_sample_epub_bytes() -> Result<Vec<u8>> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut zw = zip::ZipWriter::new(&mut cursor);
 
-    zw.start_file(
-        "mimetype",
-        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
-    )?;
-    zw.write_all(b"application/epub+zip")?;
+        zw.start_file(
+            "mimetype",
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+        )?;
+        zw.write_all(b"application/epub+zip")?;
 
-    let def = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    zw.start_file("META-INF/container.xml", def)?;
-    zw.write_all(
-        br#"<?xml version="1.0"?>
+        let def = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        zw.start_file("META-INF/container.xml", def)?;
+        zw.write_all(
+            br#"<?xml version="1.0"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
   <rootfiles>
     <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
   </rootfiles>
 </container>"#,
-    )?;
+        )?;
 
-    zw.start_file("OEBPS/content.opf", def)?;
-    zw.write_all(
-        br#"<?xml version="1.0" encoding="utf-8"?>
+        zw.start_file("OEBPS/content.opf", def)?;
+        zw.write_all(
+            br#"<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
   <metadata>
     <dc:title>Notes from the Signal</dc:title>
@@ -1759,32 +1785,32 @@ pub fn create_sample_epub(path: &Path) -> Result<()> {
     <itemref idref="ch2"/>
   </spine>
 </package>"#,
-    )?;
+        )?;
 
-    zw.start_file("OEBPS/toc.ncx", def)?;
-    zw.write_all(
-        br#"<?xml version="1.0" encoding="utf-8"?>
+        zw.start_file("OEBPS/toc.ncx", def)?;
+        zw.write_all(
+            br#"<?xml version="1.0" encoding="utf-8"?>
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
   <navMap>
     <navPoint id="n1" playOrder="1"><navLabel><text>I. Plain Files Outlive Platforms</text></navLabel><content src="ch1.xhtml"/></navPoint>
     <navPoint id="n2" playOrder="2"><navLabel><text>II. The Art of Margin Notes</text></navLabel><content src="ch2.xhtml"/></navPoint>
   </navMap>
 </ncx>"#,
-    )?;
+        )?;
 
-    zw.start_file("OEBPS/ch1.xhtml", def)?;
-    zw.write_all(
-        br#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Unknown</title></head><body>
+        zw.start_file("OEBPS/ch1.xhtml", def)?;
+        zw.write_all(
+            br#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Unknown</title></head><body>
 <h1>I. Plain Files Outlive Platforms</h1>
 <p>Every tool built around opaque databases eventually becomes a cage. Plain Markdown notes paired with open EPUB archives stay readable decades from now.</p>
 <blockquote>A good reader disappears behind the sentence &mdash; select or tap any passage to highlight and attach a margin note.</blockquote>
 <p>With Syncthing mirroring your <b>Library</b> across desktop, phone, and tablet, every bookmark, highlight color, and marginalia note merges seamlessly.</p>
 </body></html>"#,
-    )?;
+        )?;
 
-    zw.start_file("OEBPS/ch2.xhtml", def)?;
-    zw.write_all(
-        br#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter Two</title></head><body>
+        zw.start_file("OEBPS/ch2.xhtml", def)?;
+        zw.write_all(
+            br#"<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter Two</title></head><body>
 <h1>II. The Art of Margin Notes</h1>
 <p>Highlighting is only half of reading; writing a sharp two-sentence disagreement in the margin turns passive consumption into permanent craft.</p>
 <ul>
@@ -1793,10 +1819,21 @@ pub fn create_sample_epub(path: &Path) -> Result<()> {
   <li>Kanagawa Dragon, AMOLED black, Sepia, and Paper reader themes.</li>
 </ul>
 </body></html>"#,
-    )?;
+        )?;
 
-    let mut finished = zw.finish()?;
-    finished.flush()?;
+        zw.finish()?;
+    }
+    Ok(cursor.into_inner())
+}
+
+/// Generates a clean two-chapter EPUB on disk for offline / first-run testing.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn create_sample_epub(path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let bytes = create_sample_epub_bytes()?;
+    fs::write(path, bytes)?;
     Ok(())
 }
 

@@ -1,16 +1,27 @@
 //! Offline multilingual EN/RU/ZH-Hans SQLite dictionaries with morphology & Wiktionary fallback.
 
 use crate::strip_html_and_entities;
-use anyhow::{Context, Result};
+#[cfg(not(target_arch = "wasm32"))]
+use anyhow::Context;
+use anyhow::Result;
+#[cfg(not(target_arch = "wasm32"))]
 use flate2::read::GzDecoder;
-use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+use percent_encoding::percent_decode_str;
+#[cfg(not(target_arch = "wasm32"))]
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+#[cfg(not(target_arch = "wasm32"))]
 use rusqlite::{Connection, OpenFlags, params};
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value;
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::{HashMap, VecDeque};
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
 pub use crate::library::{DictDefLang, is_cjk_char};
@@ -21,7 +32,9 @@ pub const OFFLINE_DB_FILENAME: &str = "def-en.db";
 pub const LEGACY_OFFLINE_DB_FILENAME: &str = "en-ru.db";
 pub const CACHE_DB_FILENAME: &str = "user-cache.db";
 
+#[cfg(not(target_arch = "wasm32"))]
 const DICT_USER_AGENT: &str = "Bookworm/0.3 (multilingual-reader-dictionary)";
+#[cfg(not(target_arch = "wasm32"))]
 const LRU_CAPACITY: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -357,6 +370,7 @@ pub fn morphological_candidates(norm: &str, lang: &str) -> Vec<String> {
     out
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct DictionaryStore {
     dict_dir: PathBuf,
     offline_conns: HashMap<DictDefLang, Connection>,
@@ -366,6 +380,7 @@ pub struct DictionaryStore {
     lru_order: VecDeque<(DictDefLang, String, String)>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl DictionaryStore {
     pub fn open(dict_dir: PathBuf) -> Self {
         let mut store = Self {
@@ -613,6 +628,7 @@ impl DictionaryStore {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn open_readonly_pack(path: &Path) -> Result<Connection> {
     let conn = Connection::open_with_flags(
         path,
@@ -622,12 +638,14 @@ fn open_readonly_pack(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn verify_pack_sqlite(path: &Path) -> Result<()> {
     let conn = open_readonly_pack(path)?;
     let _count: i64 = conn.query_row("SELECT COUNT(*) FROM lemmas", [], |r| r.get(0))?;
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn open_cache_db(path: &Path) -> Result<Connection> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -645,6 +663,7 @@ fn open_cache_db(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn row_to_entry(
     row: &rusqlite::Row<'_>,
     def_lang: DictDefLang,
@@ -1143,6 +1162,7 @@ fn sort_hits_by_pos(hits: &mut Vec<DictionaryEntry>, preferred_pos: &str) {
     hits.sort_by_key(|e| i32::from(e.pos != preferred_pos));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn lookup_real_lemma_offline(
     conn: &Connection,
     def_lang: DictDefLang,
@@ -1201,6 +1221,7 @@ fn lookup_real_lemma_offline(
     Vec::new()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn resolve_stub_offline(
     conn: &Connection,
     def_lang: DictDefLang,
@@ -1271,6 +1292,7 @@ fn resolve_stub_offline(
     out
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn resolve_offline_entries(
     conn: &Connection,
     def_lang: DictDefLang,
@@ -1351,6 +1373,7 @@ fn resolve_offline_entries(
     resolved
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn query_lemmas_exact(
     conn: &Connection,
     def_lang: DictDefLang,
@@ -1375,6 +1398,7 @@ fn query_lemmas_exact(
     rows.flatten().collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn query_forms_joined(
     conn: &Connection,
     def_lang: DictDefLang,
@@ -1401,6 +1425,7 @@ fn query_forms_joined(
     rows.flatten().collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn read_cached_entries(
     conn: &Connection,
     cache_lang: &str,
@@ -1416,6 +1441,7 @@ fn read_cached_entries(
     serde_json::from_str(&payload).ok()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn write_cached_entries(
     dict_dir: &Path,
     def_lang: DictDefLang,
@@ -1437,6 +1463,7 @@ fn write_cached_entries(
     );
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn build_dict_agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(7)))
@@ -1444,11 +1471,13 @@ fn build_dict_agent() -> ureq::Agent {
         .into()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn url_encode_segment(s: &str) -> String {
     utf8_percent_encode(s, NON_ALPHANUMERIC).to_string()
 }
 
 /// Fetches a Wiktionary or FreeDictionaryAPI entry in the selected definition language and caches it.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn lookup_online_and_cache(
     raw: &str,
     def_lang: DictDefLang,
@@ -1533,6 +1562,7 @@ pub fn lookup_online_and_cache(
     Some(entries)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn fetch_wiktionary_rest_en(
     agent: &ureq::Agent,
     term: &str,
@@ -1829,6 +1859,7 @@ pub fn parse_mediawiki_definition_html(
     (vec![entry], redirect_target)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn fetch_mediawiki_wiktionary(
     agent: &ureq::Agent,
     host: &str,
@@ -1927,6 +1958,7 @@ fn extract_wiktionary_form_target(html: &str, plain: &str) -> Option<String> {
     extract_lookup_word(&decoded)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn fetch_freedict_en(agent: &ureq::Agent, term: &str) -> Vec<DictionaryEntry> {
     let url = format!(
         "https://api.dictionaryapi.dev/api/v2/entries/en/{}",
@@ -2008,15 +2040,18 @@ fn fetch_freedict_en(agent: &ureq::Agent, term: &str) -> Vec<DictionaryEntry> {
 }
 
 /// Downloads and decompresses a gzipped offline SQLite dictionary pack into `dict_dir/def-en.db`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn download_offline_pack(dict_dir: &Path, url: &str) -> Result<DictionaryStats> {
     download_offline_pack_into(dict_dir, DictDefLang::En, url)
 }
 
 /// Downloads and installs the offline SQLite dictionary pack for the specified definition language.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn download_offline_pack_for(dict_dir: &Path, def_lang: DictDefLang) -> Result<DictionaryStats> {
     download_offline_pack_into(dict_dir, def_lang, def_lang.pack_url())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn download_offline_pack_into(
     dict_dir: &Path,
     def_lang: DictDefLang,
@@ -2061,6 +2096,67 @@ fn download_offline_pack_into(
     })?;
 
     Ok(DictionaryStore::open(dict_dir.to_path_buf()).stats_for(def_lang))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub struct DictionaryStore;
+
+#[cfg(target_arch = "wasm32")]
+impl DictionaryStore {
+    pub fn open(_dict_dir: PathBuf) -> Self {
+        Self
+    }
+
+    pub fn reload(&mut self) {}
+
+    pub fn maybe_import_from_dir(_source_dir: &Path, _dict_dir: &Path) -> bool {
+        false
+    }
+
+    pub fn stats_for(&self, _def_lang: DictDefLang) -> DictionaryStats {
+        DictionaryStats::default()
+    }
+
+    pub fn all_stats(&self) -> [(DictDefLang, DictionaryStats); 3] {
+        [
+            (DictDefLang::En, DictionaryStats::default()),
+            (DictDefLang::Ru, DictionaryStats::default()),
+            (DictDefLang::ZhHans, DictionaryStats::default()),
+        ]
+    }
+
+    pub fn has_cjk_word(&self, _word: &str, _def_lang: DictDefLang) -> bool {
+        false
+    }
+
+    pub fn lookup_offline(
+        &mut self,
+        _raw: &str,
+        _def_lang: DictDefLang,
+    ) -> Option<Vec<DictionaryEntry>> {
+        None
+    }
+
+    pub fn lookup_offline_fallback_en(&mut self, _raw: &str) -> Option<Vec<DictionaryEntry>> {
+        None
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn lookup_online_and_cache(
+    _raw: &str,
+    _def_lang: DictDefLang,
+    _dict_dir: &Path,
+) -> Option<Vec<DictionaryEntry>> {
+    None
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn download_offline_pack_for(
+    _dict_dir: &Path,
+    _def_lang: DictDefLang,
+) -> Result<DictionaryStats> {
+    anyhow::bail!("Offline dictionary packs are unavailable in the browser PWA.")
 }
 
 #[cfg(test)]

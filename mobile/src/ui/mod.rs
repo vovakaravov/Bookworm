@@ -12,8 +12,15 @@ use bookworm_core::dictionary::{
     DictDefLang, DictionaryEntry, DictionaryStats, DictionaryStore, download_offline_pack_for,
     extract_lookup_word, lookup_online_and_cache,
 };
-use bookworm_core::epub::{EpubBlock, EpubBook, GlobalBookLocation, create_sample_epub};
+use bookworm_core::epub::{
+    EpubBlock, EpubBook, GlobalBookLocation,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use bookworm_core::epub::create_sample_epub;
+#[cfg(not(target_arch = "wasm32"))]
 use bookworm_core::export_md::export_library_notes_to_dir;
+#[cfg(target_arch = "wasm32")]
+use bookworm_core::export_md::{render_book_notes_markdown, render_library_notes_bundle};
 use bookworm_core::library::{
     BookBookmark, BookHighlight, BookRecord, ChapterPage, HighlightColor, HighlightDecoration,
     LibraryStore, MeasuredBlock, ReaderPaginationPref, ReaderThemePref, ReaderWidthPref,
@@ -25,12 +32,14 @@ use gpui::{prelude::*, *};
 use gpui_kit::component::input::{InputEvent, InputState};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use crate::Instant;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SafeArea {
@@ -984,8 +993,16 @@ impl BookwormMobileApp {
             .unwrap_or_else(default_books_root);
         let root_candidates = books_root_candidates(&books_root);
         let library_state_root = state_root_for(&books_root);
-        let (mut library_store, initial_conflicts) =
-            LibraryStore::load_with_conflict_report(&library_state_root);
+        let (mut library_store, initial_conflicts) = {
+            #[cfg(target_arch = "wasm32")]
+            {
+                (crate::web_storage::load_library_store(), 0)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                LibraryStore::load_with_conflict_report(&library_state_root)
+            }
+        };
 
         let reader_theme = match library_store.reader_prefs.theme {
             ReaderThemePref::Dark => ReaderTheme::DragonDark,
@@ -1015,7 +1032,7 @@ impl BookwormMobileApp {
                 InputEvent::Blur => {}
                 InputEvent::PressEnter { .. } => {
                     window.blur(cx);
-                    gpui_mobile::hide_keyboard();
+                    crate::hide_keyboard();
                     cx.notify();
                 }
                 InputEvent::Change => cx.notify(),
@@ -1197,7 +1214,7 @@ impl BookwormMobileApp {
         if self.library_drawer_open != open {
             if open {
                 window.blur(cx);
-                gpui_mobile::hide_keyboard();
+                crate::hide_keyboard();
                 self.library_drawer_scroll.set_offset(point(px(0.), px(0.)));
             }
             self.library_drawer_open = open;
@@ -1218,52 +1235,104 @@ impl BookwormMobileApp {
     }
 
     pub fn refresh_library_async(&mut self, cx: &mut Context<Self>) {
-        let books_root = self.books_root.clone();
-        self.library_scanning = true;
-        cx.notify();
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.sync_from_web_storage(None, cx);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let books_root = self.books_root.clone();
+            self.library_scanning = true;
+            cx.notify();
 
-        self._library_task = Some(cx.spawn(async move |weak_self, cx| {
-            let (scanned_root, state_root, store, merged_conflicts, books, candidates) = cx
-                .background_executor()
-                .spawn(async move {
-                    let state_root = state_root_for(&books_root);
-                    let cover_cache_dir = app_cache_dir("covers");
-                    let (store, merged_conflicts) =
-                        LibraryStore::load_with_conflict_report(&state_root);
-                    let books = scan_books_cached(
-                        std::slice::from_ref(&books_root),
-                        &state_root,
-                        &store,
-                        &cover_cache_dir,
-                    );
-                    let candidates = books_root_candidates(&books_root);
-                    (
-                        books_root,
-                        state_root,
-                        store,
-                        merged_conflicts,
-                        books,
-                        candidates,
-                    )
-                })
-                .await;
+            self._library_task = Some(cx.spawn(async move |weak_self, cx| {
+                let (scanned_root, state_root, store, merged_conflicts, books, candidates) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let state_root = state_root_for(&books_root);
+                        let cover_cache_dir = app_cache_dir("covers");
+                        let (store, merged_conflicts) =
+                            LibraryStore::load_with_conflict_report(&state_root);
+                        let books = scan_books_cached(
+                            std::slice::from_ref(&books_root),
+                            &state_root,
+                            &store,
+                            &cover_cache_dir,
+                        );
+                        let candidates = books_root_candidates(&books_root);
+                        (
+                            books_root,
+                            state_root,
+                            store,
+                            merged_conflicts,
+                            books,
+                            candidates,
+                        )
+                    })
+                    .await;
 
-            _ = weak_self.update(cx, |this, cx| {
-                if this.books_root == scanned_root {
-                    this.library_state_root = state_root;
-                    this.library_store = store;
-                    this.books = books;
-                    this.books_root_candidates = candidates;
-                    this.library_scanning = false;
-                    if merged_conflicts > 0 {
-                        this.status_banner = Some(format!(
-                            "Merged {merged_conflicts} synced library conflict(s)"
-                        ));
+                _ = weak_self.update(cx, |this, cx| {
+                    if this.books_root == scanned_root {
+                        this.library_state_root = state_root;
+                        this.library_store = store;
+                        this.books = books;
+                        this.books_root_candidates = candidates;
+                        this.library_scanning = false;
+                        if merged_conflicts > 0 {
+                            this.status_banner = Some(format!(
+                                "Merged {merged_conflicts} synced library conflict(s)"
+                            ));
+                        }
+                        cx.notify();
                     }
-                    cx.notify();
-                }
-            });
-        }));
+                });
+            }));
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn sync_from_web_storage(&mut self, banner: Option<String>, cx: &mut Context<Self>) {
+        let loaded = crate::web_storage::load_library_store();
+        self.library_store.merge_from(loaded);
+        self.books = crate::web_storage::scan_web_books(&self.library_store);
+        self.library_scanning = false;
+        if let Some(msg) = banner {
+            self.status_banner = Some(msg);
+        }
+        cx.notify();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[allow(dead_code)]
+    pub fn sync_from_web_storage(&mut self, _banner: Option<String>, _cx: &mut Context<Self>) {}
+
+    pub fn trigger_web_import(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::web_storage::trigger_pick_epub_files();
+            self.status_banner = Some("Select .epub file(s) from your device…".to_string());
+            cx.notify();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = cx;
+    }
+
+    pub fn remove_web_book(&mut self, rel_path: &str, cx: &mut Context<Self>) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::web_storage::remove_book(rel_path);
+            self.book_context_menu = None;
+            if self.reader.as_ref().is_some_and(|r| r.book_rel == rel_path) {
+                self.reader = None;
+                self.surface = AppSurface::Library;
+            }
+            self.sync_from_web_storage(Some(format!("Removed {rel_path}")), cx);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (rel_path, cx);
+        }
     }
 
     pub fn recheck_storage_and_refresh(&mut self, cx: &mut Context<Self>) {
@@ -1330,22 +1399,49 @@ impl BookwormMobileApp {
     }
 
     pub fn export_notes_to_markdown(&mut self, cx: &mut Context<Self>) {
-        let out_dir = self.books_root.join("Bookworm Notes");
-        match export_library_notes_to_dir(&self.books, &out_dir) {
-            Ok(0) => {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let bundle = render_library_notes_bundle(&self.books);
+            if bundle.is_empty() {
                 self.status_banner = Some("No highlights or bookmarks to export yet.".to_string());
-            }
-            Ok(n) => {
+            } else if bundle.len() == 1 {
+                let (name, md) = &bundle[0];
+                crate::web_storage::download_exported_markdown(name, md);
+                self.status_banner = Some(format!("Downloaded {name}"));
+            } else {
+                let combined = bundle
+                    .iter()
+                    .map(|(name, md)| format!("<!-- {name} -->\n{md}"))
+                    .collect::<Vec<_>>()
+                    .join("\n---\n\n");
+                crate::web_storage::download_exported_markdown("Bookworm-Notes.md", &combined);
                 self.status_banner = Some(format!(
-                    "Exported {n} Markdown file(s) to {}",
-                    out_dir.display()
+                    "Downloaded {} books' notes into Bookworm-Notes.md",
+                    bundle.len()
                 ));
             }
-            Err(err) => {
-                self.status_banner = Some(format!("Export failed: {err}"));
-            }
+            cx.notify();
+            return;
         }
-        cx.notify();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let out_dir = self.books_root.join("Bookworm Notes");
+            match export_library_notes_to_dir(&self.books, &out_dir) {
+                Ok(0) => {
+                    self.status_banner = Some("No highlights or bookmarks to export yet.".to_string());
+                }
+                Ok(n) => {
+                    self.status_banner = Some(format!(
+                        "Exported {n} Markdown file(s) to {}",
+                        out_dir.display()
+                    ));
+                }
+                Err(err) => {
+                    self.status_banner = Some(format!("Export failed: {err}"));
+                }
+            }
+            cx.notify();
+        }
     }
 
     pub fn open_book_context_menu(
@@ -1355,7 +1451,7 @@ impl BookwormMobileApp {
         cx: &mut Context<Self>,
     ) {
         window.blur(cx);
-        gpui_mobile::hide_keyboard();
+        crate::hide_keyboard();
         self.book_context_menu = Some(rel_path);
         cx.notify();
     }
@@ -1399,81 +1495,113 @@ impl BookwormMobileApp {
     }
 
     pub fn schedule_library_sync_save(&mut self, immediate: bool, cx: &mut Context<Self>) {
-        self.sync_save_gen = self.sync_save_gen.wrapping_add(1);
-        let seq = self.sync_save_gen;
-        let delay = if immediate {
-            Duration::from_millis(40)
-        } else {
-            Duration::from_millis(2500)
-        };
-        let state_root = self.library_state_root.clone();
-        self._sync_save_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(delay).await;
-            let snapshot = this
-                .update(cx, |app, _| {
-                    if app.sync_save_gen != seq {
-                        return None;
-                    }
-                    Some(app.library_store.clone())
-                })
-                .ok()
-                .flatten();
-            let Some(mut store) = snapshot else {
-                return;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (immediate, cx);
+            crate::web_storage::save_library_store(&self.library_store);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.sync_save_gen = self.sync_save_gen.wrapping_add(1);
+            let seq = self.sync_save_gen;
+            let delay = if immediate {
+                Duration::from_millis(40)
+            } else {
+                Duration::from_millis(2500)
             };
-            let res = cx
-                .background_executor()
-                .spawn(async move {
-                    let count = store.sync_save(&state_root)?;
-                    Ok::<(LibraryStore, usize), anyhow::Error>((store, count))
-                })
-                .await;
-            if let Ok((merged_store, conflicts)) = res {
-                let _ = this.update(cx, |app, cx| {
-                    if conflicts > 0 && app.sync_save_gen == seq {
-                        app.library_store.merge_from(merged_store);
-                        app.status_banner =
-                            Some(format!("Merged {conflicts} synced library conflict(s)"));
-                        cx.notify();
-                    }
-                });
-            }
-        }));
+            let state_root = self.library_state_root.clone();
+            self._sync_save_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let snapshot = this
+                    .update(cx, |app, _| {
+                        if app.sync_save_gen != seq {
+                            return None;
+                        }
+                        Some(app.library_store.clone())
+                    })
+                    .ok()
+                    .flatten();
+                let Some(mut store) = snapshot else {
+                    return;
+                };
+                let res = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let count = store.sync_save(&state_root)?;
+                        Ok::<(LibraryStore, usize), anyhow::Error>((store, count))
+                    })
+                    .await;
+                if let Ok((merged_store, conflicts)) = res {
+                    let _ = this.update(cx, |app, cx| {
+                        if conflicts > 0 && app.sync_save_gen == seq {
+                            app.library_store.merge_from(merged_store);
+                            app.status_banner =
+                                Some(format!("Merged {conflicts} synced library conflict(s)"));
+                            cx.notify();
+                        }
+                    });
+                }
+            }));
+        }
     }
 
     pub fn export_single_book_notes(&mut self, rel_path: &str, cx: &mut Context<Self>) {
         let Some(book) = self.books.iter().find(|b| b.rel_path == rel_path).cloned() else {
             return;
         };
-        let out_dir = self.books_root.join("Bookworm Notes");
-        match export_library_notes_to_dir(std::slice::from_ref(&book), &out_dir) {
-            Ok(0) => {
-                self.status_banner = Some("No highlights or bookmarks to export for this book.".to_string());
+        #[cfg(target_arch = "wasm32")]
+        {
+            if book.user.highlights.is_empty() && book.user.bookmarks.is_empty() {
+                self.status_banner =
+                    Some("No highlights or bookmarks to export for this book.".to_string());
+            } else {
+                let stem = bookworm_core::library::sanitize_filename_segment(book.display_title());
+                let fname = format!(
+                    "{}.md",
+                    if stem.is_empty() { "Book Notes" } else { &stem }
+                );
+                let md = render_book_notes_markdown(&book);
+                crate::web_storage::download_exported_markdown(&fname, &md);
+                self.status_banner = Some(format!("Downloaded {fname}"));
             }
-            Ok(n) => {
-                self.status_banner = Some(format!(
-                    "Exported {n} Markdown file to {}",
-                    out_dir.display()
-                ));
-            }
-            Err(err) => {
-                self.status_banner = Some(format!("Export failed: {err}"));
-            }
+            self.book_context_menu = None;
+            cx.notify();
+            return;
         }
-        self.book_context_menu = None;
-        cx.notify();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let out_dir = self.books_root.join("Bookworm Notes");
+            match export_library_notes_to_dir(std::slice::from_ref(&book), &out_dir) {
+                Ok(0) => {
+                    self.status_banner =
+                        Some("No highlights or bookmarks to export for this book.".to_string());
+                }
+                Ok(n) => {
+                    self.status_banner = Some(format!(
+                        "Exported {n} Markdown file to {}",
+                        out_dir.display()
+                    ));
+                }
+                Err(err) => {
+                    self.status_banner = Some(format!("Export failed: {err}"));
+                }
+            }
+            self.book_context_menu = None;
+            cx.notify();
+        }
     }
 
     pub fn open_surface_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.blur(cx);
-        gpui_mobile::hide_keyboard();
+        crate::hide_keyboard();
         self.surface = AppSurface::Library;
         cx.notify();
     }
 
     pub fn open_surface_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.blur(cx);
-        gpui_mobile::hide_keyboard();
+        crate::hide_keyboard();
         self.surface = AppSurface::Settings;
         cx.notify();
     }
@@ -1484,7 +1612,7 @@ impl BookwormMobileApp {
 
     pub fn open_folder_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.blur(cx);
-        gpui_mobile::hide_keyboard();
+        crate::hide_keyboard();
 
         let browsing_dir = if can_read_dir(&self.books_root) {
             self.books_root.clone()
@@ -1593,7 +1721,7 @@ impl BookwormMobileApp {
         if can_read_dir(&candidate) {
             self.folder_picker = None;
             window.blur(cx);
-            gpui_mobile::hide_keyboard();
+            crate::hide_keyboard();
             self.set_books_root(candidate, cx);
             return;
         }
@@ -1625,11 +1753,12 @@ impl BookwormMobileApp {
         else {
             return;
         };
+        #[cfg(not(target_arch = "wasm32"))]
         match fs::create_dir_all(&path) {
             Ok(()) if can_read_dir(&path) => {
                 self.folder_picker = None;
                 window.blur(cx);
-                gpui_mobile::hide_keyboard();
+                crate::hide_keyboard();
                 self.set_books_root(path, cx);
             }
             Ok(()) => {
@@ -1654,7 +1783,7 @@ impl BookwormMobileApp {
     pub fn close_folder_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.folder_picker = None;
         window.blur(cx);
-        gpui_mobile::hide_keyboard();
+        crate::hide_keyboard();
         cx.notify();
     }
 
@@ -1682,7 +1811,7 @@ impl BookwormMobileApp {
                     if r.draft.is_some() || r.normalized_selection().is_some() {
                         r.clear_selection_and_draft();
                         window.blur(cx);
-                        gpui_mobile::hide_keyboard();
+                        crate::hide_keyboard();
                         cx.notify();
                         return;
                     }
@@ -1722,7 +1851,7 @@ impl BookwormMobileApp {
                     self.library_search_input
                         .update(cx, |inp, cx| inp.set_value("", window, cx));
                     window.blur(cx);
-                    gpui_mobile::hide_keyboard();
+                    crate::hide_keyboard();
                     cx.notify();
                 } else {
                     crate::minimize_android_app();
@@ -1732,20 +1861,34 @@ impl BookwormMobileApp {
     }
 
     pub fn create_sample_book(&mut self, cx: &mut Context<Self>) {
-        let target_dir = if can_read_dir(&self.books_root) {
-            self.books_root.clone()
-        } else {
-            app_storage_dir("books")
-        };
-        let sample_path = target_dir.join("Notes from the Signal.epub");
-        match create_sample_epub(&sample_path) {
-            Ok(()) => {
-                self.status_banner = Some("Created sample EPUB in library!".to_string());
-                self.refresh_library_async(cx);
+        #[cfg(target_arch = "wasm32")]
+        {
+            match crate::web_storage::create_sample_book_stored() {
+                Ok(_) => self.sync_from_web_storage(Some("Created sample EPUB in browser library!".to_string()), cx),
+                Err(err) => {
+                    self.status_banner = Some(format!("Failed to create sample EPUB: {err}"));
+                    cx.notify();
+                }
             }
-            Err(err) => {
-                self.status_banner = Some(format!("Failed to create sample EPUB: {err}"));
-                cx.notify();
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let target_dir = if can_read_dir(&self.books_root) {
+                self.books_root.clone()
+            } else {
+                app_storage_dir("books")
+            };
+            let sample_path = target_dir.join("Notes from the Signal.epub");
+            match create_sample_epub(&sample_path) {
+                Ok(()) => {
+                    self.status_banner = Some("Created sample EPUB in library!".to_string());
+                    self.refresh_library_async(cx);
+                }
+                Err(err) => {
+                    self.status_banner = Some(format!("Failed to create sample EPUB: {err}"));
+                    cx.notify();
+                }
             }
         }
     }
@@ -2280,7 +2423,7 @@ impl BookwormMobileApp {
             return;
         };
         window.blur(cx);
-        gpui_mobile::hide_keyboard();
+        crate::hide_keyboard();
         self.book_context_menu = None;
         self.opening_book_title = Some(rec.display_title().to_string());
         self.open_book_gen = self.open_book_gen.wrapping_add(1);
@@ -2289,17 +2432,29 @@ impl BookwormMobileApp {
         cx.notify();
 
         self._open_book_task = Some(cx.spawn_in(window, async move |this, cx| {
-            let ep_path = rec.path.clone();
-            let loaded = cx
-                .background_executor()
-                .spawn(async move {
-                    let has_state = LibraryStore::state_path(&state_root).is_file();
-                    let (loaded_store, merged_conflicts) =
-                        LibraryStore::load_with_conflict_report(&state_root);
-                    let book_res = EpubBook::load(&ep_path);
-                    (has_state, loaded_store, merged_conflicts, book_res)
-                })
-                .await;
+            #[cfg(target_arch = "wasm32")]
+            let loaded = {
+                let _ = (&rec, &state_root);
+                (
+                    true,
+                    crate::web_storage::load_library_store(),
+                    0usize,
+                    crate::web_storage::load_epub_book(&rec.rel_path),
+                )
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let loaded = {
+                let ep_path = rec.path.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        let has_state = LibraryStore::state_path(&state_root).is_file();
+                        let (loaded_store, merged_conflicts) =
+                            LibraryStore::load_with_conflict_report(&state_root);
+                        let book_res = EpubBook::load(&ep_path);
+                        (has_state, loaded_store, merged_conflicts, book_res)
+                    })
+                    .await
+            };
 
             let _ = this.update_in(cx, |app, window, cx| {
                 if app.open_book_gen != seq {
@@ -2351,7 +2506,7 @@ impl BookwormMobileApp {
 
                 app.notes_scroll.set_offset(point(px(0.), px(0.)));
                 window.blur(cx);
-                gpui_mobile::hide_keyboard();
+                crate::hide_keyboard();
                 let pending_scroll_fraction = (restored_scroll > 0.005).then_some(restored_scroll);
                 app.last_opened_rel = Some(rec.rel_path.clone());
                 app.reader = Some(ReaderState {
@@ -2445,9 +2600,9 @@ impl BookwormMobileApp {
             r.pending_scroll_block = None;
             r.pending_scroll_fraction = None;
             self.persist_reader_progress(0.0, cx);
-            if gpui_mobile::keyboard_height() > 0.0 {
+            if crate::keyboard_height() > 0.0 {
                 window.blur(cx);
-                gpui_mobile::hide_keyboard();
+                crate::hide_keyboard();
             }
         }
         cx.notify();
@@ -2482,9 +2637,9 @@ impl BookwormMobileApp {
             r.pending_scroll_fraction = Some(frac);
             r.needs_page_recompute = true;
             self.persist_reader_progress(frac, cx);
-            if gpui_mobile::keyboard_height() > 0.0 {
+            if crate::keyboard_height() > 0.0 {
                 window.blur(cx);
-                gpui_mobile::hide_keyboard();
+                crate::hide_keyboard();
             }
         }
         cx.notify();
@@ -2513,9 +2668,9 @@ impl BookwormMobileApp {
             r.pending_scroll_fraction = Some(frac);
             r.needs_page_recompute = true;
             self.persist_reader_progress(frac, cx);
-            if gpui_mobile::keyboard_height() > 0.0 {
+            if crate::keyboard_height() > 0.0 {
                 window.blur(cx);
-                gpui_mobile::hide_keyboard();
+                crate::hide_keyboard();
             }
         }
         cx.notify();
@@ -2738,7 +2893,7 @@ impl BookwormMobileApp {
             r.clear_selection_and_draft();
         }
         window.blur(cx);
-        gpui_mobile::hide_keyboard();
+        crate::hide_keyboard();
         cx.notify();
     }
 
@@ -2796,7 +2951,7 @@ impl BookwormMobileApp {
             self.schedule_library_sync_save(true, cx);
         }
         window.blur(cx);
-        gpui_mobile::hide_keyboard();
+        crate::hide_keyboard();
         cx.notify();
     }
 
@@ -2821,7 +2976,7 @@ impl BookwormMobileApp {
             }
         }
         window.blur(cx);
-        gpui_mobile::hide_keyboard();
+        crate::hide_keyboard();
         cx.notify();
     }
 
@@ -2905,7 +3060,7 @@ impl BookwormMobileApp {
 
     pub fn close_reader_to_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.blur(cx);
-        gpui_mobile::hide_keyboard();
+        crate::hide_keyboard();
         let should_save = self.reader.as_ref().is_some_and(|r| {
             !r.show_toc
                 && !r.show_notes
@@ -2938,8 +3093,11 @@ impl Render for BookwormMobileApp {
                 self.recheck_storage_and_refresh(cx);
             }
         }
-        self.safe_area = Self::query_safe_area();
-        let kb_height = gpui_mobile::keyboard_height();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.safe_area = Self::query_safe_area();
+        }
+        let kb_height = crate::keyboard_height();
         let bottom_inset = self.safe_area.bottom.max(kb_height);
 
         let top_bg = match self.surface {

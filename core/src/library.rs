@@ -1,11 +1,16 @@
-use crate::epub::{EpubCoverData, EpubMetadata, extension_for_cover, probe_epub_fast};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::epub::{extension_for_cover, probe_epub_fast};
+use crate::epub::{EpubCoverData, EpubMetadata, EpubProbe};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{atomic_write_string, can_read_dir, is_ignored_dir};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
 use walkdir::WalkDir;
 
 pub const LIBRARY_STATE_FILE: &str = ".vkarma-library.json";
@@ -1115,6 +1120,15 @@ impl LibraryStore {
         }
     }
 
+    pub fn from_json_str(raw: &str) -> Option<Self> {
+        serde_json::from_str::<Self>(raw).ok()
+    }
+
+    pub fn to_json_pretty(&self) -> Result<String> {
+        Ok(serde_json::to_string_pretty(self)?)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn collect_conflict_paths(workspace_root: &Path) -> Vec<PathBuf> {
         let Ok(entries) = fs::read_dir(workspace_root) else {
             return Vec::new();
@@ -1133,6 +1147,7 @@ impl LibraryStore {
         paths
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn load_disk_state_and_conflicts(workspace_root: &Path) -> (Self, Vec<PathBuf>) {
         let path = Self::state_path(workspace_root);
         let mut store = fs::read_to_string(&path)
@@ -1154,6 +1169,7 @@ impl LibraryStore {
         (store, absorbed)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load_with_conflict_report(workspace_root: &Path) -> (Self, usize) {
         let (store, absorbed) = Self::load_disk_state_and_conflicts(workspace_root);
         if !absorbed.is_empty() {
@@ -1169,16 +1185,28 @@ impl LibraryStore {
         (store, 0)
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub fn load_with_conflict_report(_workspace_root: &Path) -> (Self, usize) {
+        (Self::default(), 0)
+    }
+
     pub fn load(workspace_root: &Path) -> Self {
         Self::load_with_conflict_report(workspace_root).0
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save(&self, workspace_root: &Path) -> Result<()> {
         let path = Self::state_path(workspace_root);
         let json = serde_json::to_string_pretty(self)?;
         atomic_write_string(&path, &json)
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub fn save(&self, _workspace_root: &Path) -> Result<()> {
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn sync_save(&mut self, workspace_root: &Path) -> Result<usize> {
         let (disk_store, absorbed) = Self::load_disk_state_and_conflicts(workspace_root);
         self.merge_from(disk_store);
@@ -1188,6 +1216,11 @@ impl LibraryStore {
             let _ = fs::remove_file(p);
         }
         Ok(count)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn sync_save(&mut self, _workspace_root: &Path) -> Result<usize> {
+        Ok(0)
     }
 
     pub fn update_progress(
@@ -1466,6 +1499,27 @@ fn fnv1a_bytes_hex(key: &str, bytes: &[u8]) -> String {
     format!("{hash:016x}-{:x}", bytes.len())
 }
 
+pub fn build_book_record_from_probe(
+    rel_path: String,
+    path: PathBuf,
+    probed: EpubProbe,
+    store: &LibraryStore,
+) -> BookRecord {
+    let user = store.books.get(&rel_path).cloned().unwrap_or_default();
+    BookRecord {
+        path,
+        rel_path,
+        format: BookFormat::Epub,
+        file_size_bytes: probed.file_size_bytes,
+        chapter_count: probed.chapter_count,
+        metadata: probed.metadata,
+        cover: probed.cover,
+        cover_cache_path: None,
+        user,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn write_cached_cover(cache_dir: &Path, key: &str, cover: &EpubCoverData) -> Option<PathBuf> {
     if cover.bytes.is_empty() {
         return None;
@@ -1482,6 +1536,7 @@ fn write_cached_cover(cache_dir: &Path, key: &str, cover: &EpubCoverData) -> Opt
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn detect_default_books_root(fallback_books_dir: &Path) -> PathBuf {
     #[cfg(target_os = "android")]
     {
@@ -1512,6 +1567,12 @@ pub fn detect_default_books_root(fallback_books_dir: &Path) -> PathBuf {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn detect_default_books_root(fallback_books_dir: &Path) -> PathBuf {
+    fallback_books_dir.to_path_buf()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn library_state_root_for(books_root: &Path, fallback_books_dir: &Path) -> PathBuf {
     if can_read_dir(books_root) {
         books_root.to_path_buf()
@@ -1521,6 +1582,12 @@ pub fn library_state_root_for(books_root: &Path, fallback_books_dir: &Path) -> P
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn library_state_root_for(_books_root: &Path, fallback_books_dir: &Path) -> PathBuf {
+    fallback_books_dir.to_path_buf()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn discover_books_root_candidates(
     current_books_root: &Path,
     fallback_books_dir: &Path,
@@ -1563,6 +1630,15 @@ pub fn discover_books_root_candidates(
     out
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn discover_books_root_candidates(
+    _current_books_root: &Path,
+    _fallback_books_dir: &Path,
+) -> Vec<(String, PathBuf)> {
+    Vec::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn probe_book_record(
     state_root: &Path,
     path: &Path,
@@ -1640,6 +1716,7 @@ fn probe_book_record(
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn scan_books_impl(
     search_roots: &[PathBuf],
     state_root: &Path,
@@ -1700,6 +1777,7 @@ fn scan_books_impl(
     records
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn scan_library(workspace_root: &Path, store: &LibraryStore) -> Vec<BookRecord> {
     scan_books_impl(
         std::slice::from_ref(&workspace_root.to_path_buf()),
@@ -1710,6 +1788,12 @@ pub fn scan_library(workspace_root: &Path, store: &LibraryStore) -> Vec<BookReco
     )
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn scan_library(_workspace_root: &Path, _store: &LibraryStore) -> Vec<BookRecord> {
+    Vec::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn scan_books_cached(
     search_roots: &[PathBuf],
     state_root: &Path,
@@ -1717,6 +1801,16 @@ pub fn scan_books_cached(
     cover_cache_dir: &Path,
 ) -> Vec<BookRecord> {
     scan_books_impl(search_roots, state_root, store, Some(cover_cache_dir), true)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn scan_books_cached(
+    _search_roots: &[PathBuf],
+    _state_root: &Path,
+    _store: &LibraryStore,
+    _cover_cache_dir: &Path,
+) -> Vec<BookRecord> {
+    Vec::new()
 }
 
 pub fn sanitize_filename_segment(raw: &str) -> String {

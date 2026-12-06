@@ -1,3 +1,4 @@
+#[cfg(not(target_arch = "wasm32"))]
 use crate::atomic_write_string;
 use crate::library::{BookRecord, sanitize_filename_segment};
 use anyhow::Result;
@@ -118,11 +119,9 @@ pub fn render_book_notes_markdown(rec: &BookRecord) -> String {
     format!("{trimmed}\n")
 }
 
-/// Exports Markdown notes for all books in `books` that have highlights or bookmarks into `out_dir`.
-/// Returns the number of Markdown files written.
-pub fn export_library_notes_to_dir(books: &[BookRecord], out_dir: &Path) -> Result<usize> {
-    std::fs::create_dir_all(out_dir)?;
-    let mut written = 0usize;
+/// Renders `(filename, markdown)` pairs for all books in `books` with highlights or bookmarks.
+pub fn render_library_notes_bundle(books: &[BookRecord]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
     let mut used_names: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for rec in books {
@@ -139,12 +138,27 @@ pub fn export_library_notes_to_dir(books: &[BookRecord], out_dir: &Path) -> Resu
             filename = format!("{stem} ({suffix}).md");
             suffix += 1;
         }
-        let md = render_book_notes_markdown(rec);
-        atomic_write_string(&out_dir.join(filename), &md)?;
-        written += 1;
+        out.push((filename, render_book_notes_markdown(rec)));
     }
+    out
+}
 
+/// Exports Markdown notes for all books in `books` that have highlights or bookmarks into `out_dir`.
+/// Returns the number of Markdown files written.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn export_library_notes_to_dir(books: &[BookRecord], out_dir: &Path) -> Result<usize> {
+    std::fs::create_dir_all(out_dir)?;
+    let bundle = render_library_notes_bundle(books);
+    let written = bundle.len();
+    for (filename, md) in bundle {
+        atomic_write_string(&out_dir.join(filename), &md)?;
+    }
     Ok(written)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn export_library_notes_to_dir(_books: &[BookRecord], _out_dir: &Path) -> Result<usize> {
+    Ok(0)
 }
 
 #[cfg(test)]

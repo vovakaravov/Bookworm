@@ -15,6 +15,17 @@ fn lib_icon(name: IconName, sz: f32, color: u32) -> impl IntoElement {
     Icon::new(name).size(px(sz)).text_color(hex_color(color))
 }
 
+fn cover_img_element(book: &BookRecord) -> Option<gpui::Img> {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(cached_img) = crate::web_storage::cover_image_for(&book.rel_path) {
+        return Some(img(cached_img));
+    }
+    if let Some(cov) = &book.cover_cache_path {
+        return Some(img(cov.clone()));
+    }
+    None
+}
+
 fn long_press_overlay(
     on_trigger: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -126,7 +137,7 @@ fn render_continue_reading_dock(
         format!("Continue · {loc_str}")
     };
 
-    let thumb = if let Some(cov) = &book.cover_cache_path {
+    let thumb = if let Some(cov_img) = cover_img_element(book) {
         div()
             .w(px(30.))
             .h(px(42.))
@@ -134,7 +145,7 @@ fn render_continue_reading_dock(
             .overflow_hidden()
             .flex_shrink_0()
             .bg(hex_color(kd::BG_PANEL))
-            .child(img(cov.clone()).size_full().object_fit(ObjectFit::Cover))
+            .child(cov_img.size_full().object_fit(ObjectFit::Cover))
             .into_any_element()
     } else {
         div()
@@ -267,7 +278,7 @@ fn render_book_card_in_row(
     };
 
     if cols == 1 {
-        let cover_el = if let Some(cov) = &book.cover_cache_path {
+        let cover_el = if let Some(cov_img) = cover_img_element(book) {
             div()
                 .w(px(84.))
                 .h(px(124.))
@@ -275,7 +286,7 @@ fn render_book_card_in_row(
                 .overflow_hidden()
                 .flex_shrink_0()
                 .bg(hex_color(kd::BG_PANEL))
-                .child(img(cov.clone()).size_full().object_fit(ObjectFit::Cover))
+                .child(cov_img.size_full().object_fit(ObjectFit::Cover))
                 .into_any_element()
         } else {
             v_flex()
@@ -418,14 +429,14 @@ fn render_book_card_in_row(
         LibraryGridSize::Large => (236.0, false),
     };
 
-    let cover_el = if let Some(cov) = &book.cover_cache_path {
+    let cover_el = if let Some(cov_img) = cover_img_element(book) {
         div()
             .w_full()
             .h(px(cover_h))
             .rounded(px(8.))
             .overflow_hidden()
             .bg(hex_color(kd::BG_PANEL))
-            .child(img(cov.clone()).size_full().object_fit(ObjectFit::Cover))
+            .child(cov_img.size_full().object_fit(ObjectFit::Cover))
             .into_any_element()
     } else {
         v_flex()
@@ -701,6 +712,15 @@ pub fn render_library_tab(
             h_flex()
                 .gap_1p5()
                 .flex_shrink_0()
+                .when(cfg!(target_arch = "wasm32"), |row| {
+                    row.child(lib_header_icon_btn(
+                        "lib-import-epub",
+                        IconName::Plus,
+                        cx.listener(|this, _, _, cx| {
+                            this.trigger_web_import(cx);
+                        }),
+                    ))
+                })
                 .child(lib_header_icon_btn(
                     "lib-refresh",
                     IconName::RefreshCw,
@@ -864,9 +884,13 @@ pub fn render_library_tab(
                                 div()
                                     .text_xs()
                                     .text_color(hex_color(kd::FG_SUBTLE))
-                                    .child(format!(
-                                        "Currently scanning: {books_root_display}. Pick another folder or create a sample book."
-                                    )),
+                                    .child(if cfg!(target_arch = "wasm32") {
+                                        "Import EPUB files from your device or create the sample book to start reading offline.".to_string()
+                                    } else {
+                                        format!(
+                                            "Currently scanning: {books_root_display}. Pick another folder or create a sample book."
+                                        )
+                                    }),
                             )
                             .child(
                                 h_flex()
@@ -877,9 +901,17 @@ pub fn render_library_tab(
                                         Button::new("lib-empty-pick-root")
                                             .primary()
                                             .small()
-                                            .label("Choose Books Folder")
+                                            .label(if cfg!(target_arch = "wasm32") {
+                                                "Import EPUB Files"
+                                            } else {
+                                                "Choose Books Folder"
+                                            })
                                             .on_click(cx.listener(|this, _, window, cx| {
-                                                this.open_folder_picker(window, cx);
+                                                if cfg!(target_arch = "wasm32") {
+                                                    this.trigger_web_import(cx);
+                                                } else {
+                                                    this.open_folder_picker(window, cx);
+                                                }
                                             })),
                                     )
                                     .child(
@@ -1213,6 +1245,18 @@ pub fn render_book_context_menu(
                         this.export_single_book_notes(&rel_exp, cx);
                     }),
                 ))
+                .when(cfg!(target_arch = "wasm32"), |menu| {
+                    let rel_del = rel_path.clone();
+                    menu.child(book_menu_action_row(
+                        "bctx-remove-web",
+                        IconName::Delete,
+                        "Remove from Browser Library".to_string(),
+                        false,
+                        cx.listener(move |this, _, _, cx| {
+                            this.remove_web_book(&rel_del, cx);
+                        }),
+                    ))
+                })
                 .child(
                     Button::new("bctx-cancel")
                         .ghost()
@@ -1534,11 +1578,23 @@ pub fn render_library_drawer(
                                                 .secondary()
                                                 .small()
                                                 .w_full()
-                                                .icon(IconName::Folder)
-                                                .label("Choose Books Folder")
+                                                .icon(if cfg!(target_arch = "wasm32") {
+                                                    IconName::Plus
+                                                } else {
+                                                    IconName::Folder
+                                                })
+                                                .label(if cfg!(target_arch = "wasm32") {
+                                                    "Import EPUBs…"
+                                                } else {
+                                                    "Choose Books Folder"
+                                                })
                                                 .on_click(cx.listener(|this, _, window, cx| {
                                                     this.toggle_library_drawer(false, window, cx);
-                                                    this.open_folder_picker(window, cx);
+                                                    if cfg!(target_arch = "wasm32") {
+                                                        this.trigger_web_import(cx);
+                                                    } else {
+                                                        this.open_folder_picker(window, cx);
+                                                    }
                                                 })),
                                         )
                                         .child(
