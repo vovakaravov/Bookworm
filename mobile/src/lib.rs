@@ -289,6 +289,7 @@ pub fn android_main(app: android_activity::AndroidApp) {
         .run(|cx: &mut App| {
             log::info!("Bookworm Mobile GPUI Application::run callback");
             gpui_kit::init(cx);
+            theme::load_embedded_fonts(cx);
             theme::apply_mobile_theme(cx);
             gpui_mobile::set_system_chrome(&gpui_mobile::SystemChromeStyle {
                 status_bar_color: Some(theme::kd::BG_DEEP),
