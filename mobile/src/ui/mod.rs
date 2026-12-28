@@ -1067,15 +1067,36 @@ impl BookwormMobileApp {
 
         let weak_app = cx.entity().downgrade();
         subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
-            if ev.keystroke.key == "escape"
-                && !ev.keystroke.modifiers.control
+            let no_mods = !ev.keystroke.modifiers.control
                 && !ev.keystroke.modifiers.alt
-                && !ev.keystroke.modifiers.platform
-            {
+                && !ev.keystroke.modifiers.platform;
+            if ev.keystroke.key == "escape" && no_mods {
                 cx.stop_propagation();
                 let _ = weak_app.update(cx, |this, cx| {
                     this.handle_back_action(window, cx);
                 });
+            } else if no_mods
+                && matches!(ev.keystroke.key.as_str(), "pagedown" | "pageup")
+            {
+                let next = ev.keystroke.key == "pagedown";
+                let handled = weak_app
+                    .update(cx, |this, cx| {
+                        if !this.can_turn_pages_with_volume() {
+                            return false;
+                        }
+                        let use_two_col = f32::from(window.viewport_size().width) >= 700.0
+                            && this.two_column_spread;
+                        if next {
+                            this.reader_next_page_or_chapter(None, use_two_col, window, cx);
+                        } else {
+                            this.reader_prev_page_or_chapter(None, use_two_col, window, cx);
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if handled {
+                    cx.stop_propagation();
+                }
             }
         }));
 
@@ -3081,6 +3102,20 @@ impl BookwormMobileApp {
         self.surface = AppSurface::Library;
         cx.notify();
     }
+
+    pub fn can_turn_pages_with_volume(&self) -> bool {
+        self.surface == AppSurface::Reader
+            && self.folder_picker.is_none()
+            && self.book_context_menu.is_none()
+            && !self.library_drawer_open
+            && self.reader.as_ref().is_some_and(|r| {
+                !r.show_settings
+                    && !r.show_toc
+                    && !r.show_notes
+                    && r.draft.is_none()
+                    && r.dict_lookup.is_none()
+            })
+    }
 }
 
 impl Render for BookwormMobileApp {
@@ -3099,6 +3134,7 @@ impl Render for BookwormMobileApp {
         }
         let kb_height = crate::keyboard_height();
         let bottom_inset = self.safe_area.bottom.max(kb_height);
+        crate::set_volume_page_turn_active(self.can_turn_pages_with_volume());
 
         let top_bg = match self.surface {
             AppSurface::Reader => self.reader_theme.palette().bg,

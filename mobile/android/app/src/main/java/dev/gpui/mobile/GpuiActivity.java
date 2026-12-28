@@ -115,15 +115,37 @@ public class GpuiActivity extends GpuiInputActivity {
      * without actually adjusting the system volume. We intercept them here
      * and let the system handle them instead.
      */
+    private boolean shouldInterceptVolumeKeys() {
+        if (!sNativeLibLoaded) {
+            return false;
+        }
+        try {
+            return nativeShouldInterceptVolumeKeys();
+        } catch (UnsatisfiedLinkError e) {
+            return false;
+        }
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int keyCode = event.getKeyCode();
         switch (keyCode) {
             case KeyEvent.KEYCODE_VOLUME_UP:
             case KeyEvent.KEYCODE_VOLUME_DOWN:
+                if (shouldInterceptVolumeKeys()) {
+                    if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                        try {
+                            nativeOnVolumePageTurn(keyCode == KeyEvent.KEYCODE_VOLUME_DOWN);
+                        } catch (UnsatisfiedLinkError e) {
+                            return super.dispatchKeyEvent(event);
+                        }
+                    }
+                    return true;
+                }
+                return super.dispatchKeyEvent(event);
+
             case KeyEvent.KEYCODE_VOLUME_MUTE:
-                // Let the system handle volume keys (adjusts STREAM_MUSIC).
-                // Don't pass to NativeActivity's native input handler.
+                // Let the system handle volume mute (adjusts STREAM_MUSIC).
                 return super.dispatchKeyEvent(event);
 
             case KeyEvent.KEYCODE_MEDIA_PLAY:
@@ -287,4 +309,14 @@ public class GpuiActivity extends GpuiInputActivity {
      * JNI bridge to notify Rust when the Activity returns to the foreground.
      */
     private static native void nativeOnResume();
+
+    /**
+     * JNI bridge to check whether hardware volume keys should turn reader pages.
+     */
+    private static native boolean nativeShouldInterceptVolumeKeys();
+
+    /**
+     * JNI bridge to flip reader pages from hardware volume buttons.
+     */
+    private static native void nativeOnVolumePageTurn(boolean next);
 }

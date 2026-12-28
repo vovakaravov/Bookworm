@@ -1,7 +1,7 @@
 #[cfg(target_os = "android")]
 extern crate gpui_mobile;
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub mod config;
 pub mod theme;
@@ -15,6 +15,11 @@ pub use web_time::Instant;
 pub use std::time::Instant;
 
 static RESUME_EPOCH: AtomicU64 = AtomicU64::new(0);
+static VOLUME_PAGE_TURN_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_volume_page_turn_active(active: bool) {
+    VOLUME_PAGE_TURN_ACTIVE.store(active, Ordering::Relaxed);
+}
 
 pub fn android_resume_epoch() -> u64 {
     RESUME_EPOCH.load(Ordering::SeqCst)
@@ -242,6 +247,45 @@ pub extern "C" fn Java_dev_gpui_mobile_GpuiActivity_nativeOnBackPressed(
             {
                 win.handle_key_event(gpui_mobile::android::AndroidKeyEvent {
                     key_code: gpui_mobile::android::AKEYCODE_BACK,
+                    action: 0,
+                    meta_state: 0,
+                    unicode_char: 0,
+                });
+            }
+        });
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_gpui_mobile_GpuiActivity_nativeShouldInterceptVolumeKeys(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+) -> u8 {
+    u8::from(VOLUME_PAGE_TURN_ACTIVE.load(Ordering::Relaxed))
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_dev_gpui_mobile_GpuiActivity_nativeOnVolumePageTurn(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+    next: u8,
+) {
+    use gpui_mobile::android::jni as gpui_jni;
+    let key_code = if next != 0 {
+        gpui_mobile::android::AKEYCODE_PAGE_DOWN
+    } else {
+        gpui_mobile::android::AKEYCODE_PAGE_UP
+    };
+    if let Some(platform) = gpui_jni::platform() {
+        let dispatcher = platform.foreground_executor();
+        dispatcher.dispatch_on_main_thread(move || {
+            if let Some(platform) = gpui_jni::platform()
+                && let Some(win) = platform.primary_window()
+            {
+                win.handle_key_event(gpui_mobile::android::AndroidKeyEvent {
+                    key_code,
                     action: 0,
                     meta_state: 0,
                     unicode_char: 0,

@@ -2544,7 +2544,6 @@ dependencies = [
 [[package]]
 name = "gpui-pre-mobile"
 version = "0.1.0"
-source = "git+https://github.com/longbridge/gpui-mobile?rev=7548ebc4b24f00494af9976af8852c7163ded9ce#7548ebc4b24f00494af9976af8852c7163ded9ce"
 dependencies = [
  "accesskit_android",
  "android-activity",
