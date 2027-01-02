@@ -701,6 +701,7 @@ fn render_page_spread_canvas(
 
     div()
         .size_full()
+        .overflow_hidden()
         .flex()
         .justify_center()
         .when(zen_mode, |d| d.py(px(super::READER_BAR_HEIGHT)))
@@ -708,10 +709,26 @@ fn render_page_spread_canvas(
             div()
                 .w_full()
                 .h_full()
+                .overflow_hidden()
                 .when_some(col_max_w, |d, w| d.max_w(px(w)))
                 .child(body_inner),
         )
         .into_any_element()
+}
+
+pub fn format_reader_footer_meta(
+    page_idx: usize,
+    total_pages: usize,
+    use_two_col: bool,
+    progress_pct: u8,
+) -> String {
+    let total = total_pages.max(1);
+    let cur = (page_idx + 1).min(total);
+    if use_two_col && cur < total {
+        format!("Pages {cur}–{} / {total} · {progress_pct}%", cur + 1)
+    } else {
+        format!("Page {cur} / {total} · {progress_pct}%")
+    }
 }
 
 /// Returns `-1` for a left-edge tap (previous page), `1` for a right-edge tap (next page),
@@ -792,14 +809,16 @@ pub fn render_reader_view(
         .is_some_and(|r| !r.show_toc && !r.show_notes);
     if should_pag {
         let win_sz = window.viewport_size();
+        let avail_w = (f32::from(win_sz.width) - app.safe_area.left - app.safe_area.right).max(0.0);
         let (pag_w, pag_h) = super::zen_invariant_reader_viewport(
-            f32::from(win_sz.width),
+            avail_w,
             f32::from(win_sz.height),
             app.safe_area.top,
             app.safe_area.bottom,
         );
         if pag_w > 100.0 && pag_h > 100.0 {
-            app.ensure_reader_pages_and_sync(pag_w, pag_h, use_two_col, window);
+            let font_family = gpui_kit::component::Theme::global(cx).font_family.clone();
+            app.ensure_reader_pages_and_sync(pag_w, pag_h, use_two_col, &font_family, window);
             app.maybe_schedule_adjacent_prepag(pag_w, pag_h, use_two_col, window, cx);
         } else {
             let entity = cx.entity().clone();
@@ -1553,8 +1572,9 @@ pub fn render_reader_view(
         }
         let vp_w_cur = f32::from(vp_bounds.size.width).max(300.0);
         let win_sz = window.viewport_size();
+        let avail_w = (f32::from(win_sz.width) - app.safe_area.left - app.safe_area.right).max(0.0);
         let (_, pag_h_cur) = super::zen_invariant_reader_viewport(
-            f32::from(win_sz.width),
+            avail_w,
             f32::from(win_sz.height),
             app.safe_area.top,
             app.safe_area.bottom,
@@ -2405,7 +2425,7 @@ pub fn render_reader_view(
     };
 
     let loc = r.global_location(app.reader_current_scroll_pct());
-    let footer_meta = format!("Page {} / {} · {}%", loc.page, loc.total_pages, loc.progress_pct);
+    let footer_meta = format_reader_footer_meta(page_idx, total_pages, use_two_col, loc.progress_pct);
     let kb_height = crate::keyboard_height();
     let draft_sheet_bottom = if zen_mode {
         app.safe_area.bottom.max(kb_height)
@@ -2943,5 +2963,17 @@ mod tests {
         let mut kept: Vec<usize> = cache.keys().copied().collect();
         kept.sort_unstable();
         assert_eq!(kept, vec![2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn footer_meta_advances_on_every_page_and_spread_flip() {
+        use super::format_reader_footer_meta;
+        assert_eq!(format_reader_footer_meta(0, 12, false, 0), "Page 1 / 12 · 0%");
+        assert_eq!(format_reader_footer_meta(1, 12, false, 1), "Page 2 / 12 · 1%");
+        assert_eq!(format_reader_footer_meta(11, 12, false, 10), "Page 12 / 12 · 10%");
+
+        assert_eq!(format_reader_footer_meta(0, 5, true, 0), "Pages 1–2 / 5 · 0%");
+        assert_eq!(format_reader_footer_meta(2, 5, true, 5), "Pages 3–4 / 5 · 5%");
+        assert_eq!(format_reader_footer_meta(4, 5, true, 10), "Page 5 / 5 · 10%");
     }
 }

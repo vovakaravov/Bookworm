@@ -921,14 +921,21 @@ pub fn measure_chapter_block(
     }
 }
 
+pub fn reader_measure_text_style(window: &Window, font_family: &SharedString) -> TextStyle {
+    let mut style = window.text_style();
+    style.font_family = font_family.clone();
+    style
+}
+
 pub fn paginate_chapter_blocks_for_view(
     blocks: &[EpubBlock],
     col_wrap_base_w: f32,
     page_content_h: f32,
     font_size: f32,
+    font_family: &SharedString,
     window: &Window,
 ) -> Vec<ChapterPage> {
-    let base_style = window.text_style();
+    let base_style = reader_measure_text_style(window, font_family);
     let mut measured = Vec::with_capacity(blocks.len());
     for (b_ix, blk) in blocks.iter().enumerate() {
         measured.push(measure_chapter_block(
@@ -973,11 +980,11 @@ pub fn reader_column_metrics(
     let outer_w = vp_w.max(260.0);
     let inner_w = col_max_w.map_or(outer_w, |m| outer_w.min(m)).max(200.0);
     let col_wrap_base_w = if two_col {
-        ((inner_w - 48.0 - 49.0) * 0.5).max(120.0)
+        ((inner_w - 48.0 - 49.0) * 0.5 - 2.0).max(120.0)
     } else {
-        (inner_w - 40.0).max(120.0)
+        (inner_w - 42.0).max(120.0)
     };
-    let page_content_h = (vp_h - 32.0).max(120.0);
+    let page_content_h = (vp_h - 44.0).max(120.0);
     (col_max_w, col_wrap_base_w, page_content_h)
 }
 
@@ -1939,6 +1946,7 @@ impl BookwormMobileApp {
         vp_w: f32,
         vp_h: f32,
         two_col: bool,
+        font_family: &SharedString,
         window: &Window,
     ) {
         if vp_w < 100.0 || vp_h < 100.0 {
@@ -2025,7 +2033,7 @@ impl BookwormMobileApp {
                 .filter(|p| p.ch_idx == ch_idx && p.layout_key == layout_key)
             {
                 if let Some(ch) = r.book.chapters.get(ch_idx) {
-                    let base_style = window.text_style();
+                    let base_style = reader_measure_text_style(window, font_family);
                     for b_ix in pending.next_block..ch.blocks.len() {
                         if let Some(blk) = ch.blocks.get(b_ix) {
                             pending.measured.push(measure_chapter_block(
@@ -2052,6 +2060,7 @@ impl BookwormMobileApp {
                     col_wrap_base_w,
                     page_content_h,
                     font_size,
+                    font_family,
                     window,
                 )
             } else {
@@ -2174,6 +2183,7 @@ impl BookwormMobileApp {
     pub fn step_adjacent_prepag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let font_size = self.reader_font_size;
         let width_pref = self.reader_width;
+        let font_family = gpui_kit::component::Theme::global(cx).font_family.clone();
         let Some(r) = &mut self.reader else {
             return;
         };
@@ -2198,7 +2208,7 @@ impl BookwormMobileApp {
         let Some(ch) = r.book.chapters.get(pending.ch_idx) else {
             return;
         };
-        let base_style = window.text_style();
+        let base_style = reader_measure_text_style(window, &font_family);
         let started = Instant::now();
         while pending.next_block < ch.blocks.len() {
             if let Some(blk) = ch.blocks.get(pending.next_block) {
